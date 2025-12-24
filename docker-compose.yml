@@ -1,0 +1,86 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: salebuddy-postgres
+    environment:
+      POSTGRES_USER: salebuddy
+      POSTGRES_PASSWORD: salebuddy123
+      POSTGRES_DB: salebuddy
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U salebuddy"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: salebuddy-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  api:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      target: api
+    container_name: salebuddy-api
+    ports:
+      - "8080:8080"
+    environment:
+      PORT: 8080
+      ENV: development
+      DATABASE_URL: postgres://salebuddy:salebuddy123@postgres:5432/salebuddy?sslmode=disable
+      REDIS_URL: redis://redis:6379/0
+      JWT_SECRET: dev-secret-change-in-production
+      PRICE_DROP_PERCENT: 10
+      CHECK_INTERVAL: 10m
+      DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    command: ["/app/api"]
+    restart: unless-stopped
+
+  worker:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      target: worker
+    container_name: salebuddy-worker
+    environment:
+      ENV: development
+      DATABASE_URL: postgres://salebuddy:salebuddy123@postgres:5432/salebuddy?sslmode=disable
+      REDIS_URL: redis://redis:6379/0
+      PRICE_DROP_PERCENT: 10
+      CHECK_INTERVAL: 10m
+      WORKER_CONCURRENCY: 5
+      QUEUE_NAME: price_checks
+      DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      api:
+        condition: service_started
+    command: ["/app/worker"]
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  redis_data:
